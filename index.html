@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html>
+<head>
+
+  <meta charset="utf-8">
+  <title>Squat Coach</title>
+
+  <style>
+    body { text-align:center; font-family:sans-serif; }
+    #output { position:absolute; top:0; left:0; }
+    #tip { position:absolute; bottom:10px; width:100%; font-size:1.2em; color:#0a0; }
+  </style>
+  <!-- TF.js & MoveNet -->
+   <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@3.21.0"></script>
+<!-- then the backend -->
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs-backend-webgl@3.21.0"></script>
+<!-- and Mediapipe -->
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/pose"></script>
+<!-- finally the pose-detection model -->
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/pose-detection@0.0.5"></script>
+</head>
+
+
+<body>
+  <video id="video" width="640" height="480" autoplay muted playsinline></video>
+  <canvas id="output" width="640" height="480"></canvas>
+  <div id="tip">Loading model...</div>
+
+  <script>
+  async function setup() {
+    // start camera
+    const vid = document.getElementById('video');
+    vid.srcObject = await navigator.mediaDevices.getUserMedia({video:true});
+    await vid.play();
+
+    await tf.setBackend('webgl');
+    await tf.ready();
+
+    // load MoveNet
+    const detector = await poseDetection.createDetector(
+      poseDetection.SupportedModels.MoveNet,
+      {modelType: poseDetection.movenet.modelType.SINGLEPOSE_LIGHTNING}
+    );
+    document.getElementById('tip').innerText = 'Stand in frame and squat';
+
+    console.log('model loaded', detector);
+    // draw loop
+    const canvas = document.getElementById('output');
+    const ctx = canvas.getContext('2d');
+
+    async function drawLoop() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(vid, 0, 0);
+
+      const poses = await detector.estimatePoses(vid, {flipHorizontal: true});
+      if (poses.length) {
+        const kps = poses[0].keypoints;
+
+        // 1) draw skeleton & keypoints
+        kps.forEach(p => {
+          if (p.score > 0.5) {
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, 5, 0, 2*Math.PI);
+            ctx.fillStyle = 'cyan';
+            ctx.fill();
+          }
+        });
+
+        // 2) map by name
+        const m = {};
+        kps.forEach(k => m[k.name] = k);
+
+        const hip = m['right_hip'], knee = m['right_knee'], ankle = m['right_ankle'];
+        if (hip.score > 0.5 && knee.score > 0.5 && ankle.score > 0.5) {
+          // 3) calc angle
+          const a = [hip.x, hip.y], b = [knee.x, knee.y], c = [ankle.x, ankle.y];
+          let rad = Math.abs(
+            Math.atan2(c[1]-b[1],c[0]-b[0]) -
+            Math.atan2(a[1]-b[1],a[0]-b[0])
+          );
+          let deg = Math.min(rad*180/Math.PI, 360 - rad*180/Math.PI);
+
+          // 4) pick tip
+          let tip = deg > 140
+            ? 'Try squatting lower'
+            : deg < 120
+              ? 'Good depth!'
+              : 'Hold position';
+          document.getElementById('tip').innerText = tip;
+
+          // 5) draw angle number
+          ctx.fillStyle = 'white';
+          ctx.font = '24px sans-serif';
+          ctx.fillText(Math.round(deg) + 'degree', knee.x + 10, knee.y - 10);
+        }
+      }
+
+      requestAnimationFrame(drawLoop);
+    }
+
+    drawLoop();
+  }
+  setup();
+  </script>
+</body>
+</html>
